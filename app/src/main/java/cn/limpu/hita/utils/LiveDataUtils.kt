@@ -4,8 +4,7 @@ import androidx.lifecycle.MutableLiveData
 
 object LiveDataUtils {
     fun <T> getMutableLiveData(data: T? = null): MutableLiveData<T> {
-        val res = MutableLiveData<T>()
-        res.value = data
-        return res
+        // Constructor sets the initial value without asserting the main thread.
+        return MutableLiveData(data)
     }
 }
