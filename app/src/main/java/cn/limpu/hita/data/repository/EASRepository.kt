@@ -294,6 +294,29 @@ class EASRepository @Inject constructor(
 
 
     /**
+     * Room 缓存线程里不能创建/订阅 LiveData：map、addSource、setValue 都要求主线程。
+     * 网上结果的 LiveData 必须在主线程创建后再 addSource。
+     */
+    private fun <T> observeRemoteOnMainThread(
+        result: MediatorLiveData<DataState<T>>,
+        hasCachedResult: AtomicBoolean,
+        createRemote: () -> LiveData<DataState<T>>,
+        onSuccess: (T) -> Unit,
+    ) {
+        Handler(Looper.getMainLooper()).post {
+            val remote = createRemote()
+            result.addSource(remote) { state ->
+                if (state.state == DataState.STATE.SUCCESS && state.data != null) {
+                    result.value = state
+                    onSuccess(state.data!!)
+                } else if (!hasCachedResult.get()) {
+                    result.value = state
+                }
+            }
+        }
+    }
+
+    /**
      * 进行获取学年学期
      */
     fun getAllTerms(useCache: Boolean = true): LiveData<DataState<List<TermItem>>> {
@@ -323,18 +346,13 @@ class EASRepository @Inject constructor(
                 return@thread
             }
 
-            val remote = getService(easToken.campus).getAllTerms(easToken)
-            Handler(Looper.getMainLooper()).post {
-                result.addSource(remote) { state ->
-                    if (state.state == DataState.STATE.SUCCESS && state.data != null) {
-                        val terms = state.data.orEmpty()
-                        result.value = state
-                        thread(name = "score-term-cache-save") {
-                            saveScoreTermsCache(ownerKey, terms)
-                        }
-                    } else if (!hasCachedResult.get()) {
-                        result.value = state
-                    }
+            observeRemoteOnMainThread(
+                result,
+                hasCachedResult,
+                { getService(easToken.campus).getAllTerms(easToken) },
+            ) { terms ->
+                thread(name = "score-term-cache-save") {
+                    saveScoreTermsCache(ownerKey, terms)
                 }
             }
         }
@@ -526,17 +544,13 @@ class EASRepository @Inject constructor(
                 return@thread
             }
 
-            val remote = getOnlinePersonalScoresWithSummary(term, testType, easToken)
-            Handler(Looper.getMainLooper()).post {
-                result.addSource(remote) { state ->
-                    if (state.state == DataState.STATE.SUCCESS && state.data != null) {
-                        result.value = state
-                        thread(name = "score-cache-save") {
-                            saveScoreCache(ownerKey, term, testType, state.data!!)
-                        }
-                    } else if (!hasCachedResult.get()) {
-                        result.value = state
-                    }
+            observeRemoteOnMainThread(
+                result,
+                hasCachedResult,
+                { getOnlinePersonalScoresWithSummary(term, testType, easToken) },
+            ) { data ->
+                thread(name = "score-cache-save") {
+                    saveScoreCache(ownerKey, term, testType, data)
                 }
             }
         }
@@ -1486,17 +1500,9 @@ class EASRepository @Inject constructor(
                 return@thread
             }
 
-            val remoteSource = remote()
-            Handler(Looper.getMainLooper()).post {
-                result.addSource(remoteSource) { state ->
-                    if (state.state == DataState.STATE.SUCCESS && state.data != null) {
-                        result.value = state
-                        thread(name = "score-detail-cache-save") {
-                            saveScoreDetailCache(ownerKey, cacheKey, state.data!!)
-                        }
-                    } else if (!hasCachedResult.get()) {
-                        result.value = state
-                    }
+            observeRemoteOnMainThread(result, hasCachedResult, remote) { data ->
+                thread(name = "score-detail-cache-save") {
+                    saveScoreDetailCache(ownerKey, cacheKey, data)
                 }
             }
         }
